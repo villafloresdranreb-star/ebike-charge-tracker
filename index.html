@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f7f4">
+  <meta name="description" content="Track e-bike charging time, electricity use, and cost.">
+  <title>E-Bike Charge Tracker</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="#" aria-label="E-Bike Charge Tracker home">
+      <span class="brand-icon" aria-hidden="true">⚡</span>
+      <span><strong>E-Bike Charge Tracker</strong><small>350x · Charging costs, clearly</small></span>
+    </a>
+    <span class="timezone-label">Asia/Manila</span>
+  </header>
+
+  <main>
+    <section id="chargeView" class="view active" aria-labelledby="chargeHeading">
+      <div class="page-heading">
+        <p class="eyebrow">YOUR CHARGING SESSION</p>
+        <h1 id="chargeHeading">Charge</h1>
+        <p>Track the time and cost of your next ride.</p>
+      </div>
+
+      <section class="panel settings-panel" aria-labelledby="settingsHeading">
+        <div class="section-title">
+          <div><p class="eyebrow">SAVED AUTOMATICALLY</p><h2 id="settingsHeading">Charge settings</h2></div>
+          <span class="settings-mark" aria-hidden="true">⌁</span>
+        </div>
+        <div class="settings-grid">
+          <label class="field">
+            <span>Charger power</span>
+            <span class="input-with-unit">
+              <input id="powerInput" type="number" inputmode="decimal" min="0" step="any" placeholder="120" aria-label="Charger power">
+              <select id="powerUnit" aria-label="Charger power unit">
+                <option value="W">W</option>
+                <option value="kW">kW</option>
+              </select>
+            </span>
+          </label>
+          <label class="field">
+            <span>Meralco rate</span>
+            <span class="input-with-unit rate-input">
+              <span class="input-prefix" aria-hidden="true">₱</span>
+              <input id="rateInput" type="number" inputmode="decimal" min="0" step="0.01" placeholder="12.50" aria-label="Meralco rate per kilowatt-hour">
+              <span class="input-suffix">/ kWh</span>
+            </span>
+          </label>
+        </div>
+      </section>
+
+      <section class="panel session-panel" aria-labelledby="sessionHeading">
+        <div class="section-title">
+          <div><p class="eyebrow">SESSION TIMING</p><h2 id="sessionHeading">When did you charge?</h2></div>
+          <span id="chargingBadge" class="charging-badge" hidden><span class="live-dot"></span> Charging</span>
+        </div>
+        <div class="timer-card" id="timerCard" hidden>
+          <span class="timer-caption">CHARGING FOR</span>
+          <strong id="liveTimer">00:00:00</strong>
+          <span id="timerSubtext">Timer keeps running if you close the app</span>
+        </div>
+        <div class="time-fields">
+          <label class="field">
+            <span>Plug in <span class="field-hint">· Start</span></span>
+            <input id="startInput" type="datetime-local" step="60">
+          </label>
+          <label class="field">
+            <span>Unplug <span class="field-hint">· End</span></span>
+            <input id="endInput" type="datetime-local" step="60">
+          </label>
+        </div>
+        <div class="button-row timing-actions">
+          <button id="plugButton" class="button button-primary" type="button"><span aria-hidden="true">↗</span> Plug In</button>
+          <button id="unplugButton" class="button button-secondary" type="button"><span aria-hidden="true">↙</span> Unplug</button>
+        </div>
+      </section>
+
+      <p id="appMessage" class="message" role="status" aria-live="polite"></p>
+      <div class="button-row compute-actions">
+        <button id="computeButton" class="button button-primary button-wide" type="button">Compute charge cost <span aria-hidden="true">→</span></button>
+      </div>
+
+      <section id="resultCard" class="panel result-panel" aria-labelledby="resultHeading" hidden>
+        <div class="result-heading">
+          <div><p class="eyebrow">SESSION ESTIMATE</p><h2 id="resultHeading">Your charge</h2></div>
+          <span class="result-bolt" aria-hidden="true">⚡</span>
+        </div>
+        <div class="cost-display"><span>Estimated cost</span><strong id="resultCost">₱0.00</strong></div>
+        <div class="result-stats">
+          <div><span>Duration</span><strong id="resultDuration"></strong><small id="resultDecimalHours"></small></div>
+          <div><span>Energy used</span><strong id="resultKwh"></strong></div>
+          <div><span>Charger power</span><strong id="resultPower"></strong></div>
+          <div><span>Rate</span><strong id="resultRate"></strong></div>
+        </div>
+        <button id="saveButton" class="button button-primary button-wide" type="button">Save to history</button>
+      </section>
+    </section>
+
+    <section id="historyView" class="view" aria-labelledby="historyHeading" hidden>
+      <div class="page-heading">
+        <p class="eyebrow">YOUR CHARGING RECORD</p>
+        <h1 id="historyHeading">History</h1>
+        <p>Every charge, with the numbers that matter.</p>
+      </div>
+      <section class="summary-card" aria-label="Monthly charging summary">
+        <div class="summary-top">
+          <div><p class="eyebrow">THIS MONTH</p><span id="summaryMonth" class="summary-month"></span></div>
+          <label class="month-filter"><span class="visually-hidden">Filter by month</span><input id="monthFilter" type="month"></label>
+        </div>
+        <div class="summary-totals">
+          <div><span>Total cost</span><strong id="monthCost">₱0.00</strong></div>
+          <div><span>Energy used</span><strong id="monthKwh">0.000 kWh</strong></div>
+        </div>
+      </section>
+      <div class="history-toolbar">
+        <h2>Saved sessions</h2>
+        <button id="exportButton" class="button button-outline" type="button"><span aria-hidden="true">↓</span> Export CSV</button>
+      </div>
+      <p id="historyMessage" class="message" role="status" aria-live="polite"></p>
+      <div id="historyList" class="history-list"></div>
+    </section>
+  </main>
+
+  <nav class="tab-bar" aria-label="Main navigation">
+    <button class="tab-button active" id="chargeTab" type="button" aria-selected="true" aria-controls="chargeView">
+      <span class="tab-icon" aria-hidden="true">ϟ</span><span>Charge</span>
+    </button>
+    <button class="tab-button" id="historyTab" type="button" aria-selected="false" aria-controls="historyView">
+      <span class="tab-icon" aria-hidden="true">◷</span><span>History</span>
+    </button>
+  </nav>
+
+  <dialog id="detailDialog" class="detail-dialog" aria-labelledby="detailTitle">
+    <div class="dialog-header">
+      <div><p class="eyebrow">SAVED SESSION</p><h2 id="detailTitle">Charge details</h2></div>
+      <button id="closeDialog" class="icon-button" type="button" aria-label="Close details">×</button>
+    </div>
+    <div id="detailContent" class="detail-content"></div>
+    <div class="dialog-actions">
+      <button id="deleteButton" class="button button-danger" type="button">Delete session</button>
+      <button id="doneButton" class="button button-secondary" type="button">Done</button>
+    </div>
+  </dialog>
+</body>
+</html>
