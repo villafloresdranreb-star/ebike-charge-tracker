@@ -5,6 +5,7 @@
   const TIME_ZONE = "Asia/Manila";
   const SETTINGS_KEY = "ebike-charge-settings-v1";
   const HISTORY_KEY = "ebike-charge-history-v1";
+  const COMPUTATIONS_KEY = "ebike-charge-computations-v1";
   const ACTIVE_KEY = "ebike-charge-active-start-v1";
   const DRAFT_KEY = "ebike-charge-draft-v1";
 
@@ -12,22 +13,25 @@
   const ui = {
     powerInput: $("powerInput"), powerUnit: $("powerUnit"), rateInput: $("rateInput"),
     startInput: $("startInput"), endInput: $("endInput"), plugButton: $("plugButton"),
-    unplugButton: $("unplugButton"), computeButton: $("computeButton"), saveButton: $("saveButton"),
+    unplugButton: $("unplugButton"), computeButton: $("computeButton"),
     appMessage: $("appMessage"), resultCard: $("resultCard"), chargingBadge: $("chargingBadge"),
     timerCard: $("timerCard"), liveTimer: $("liveTimer"), resultCost: $("resultCost"),
     resultDuration: $("resultDuration"), resultDecimalHours: $("resultDecimalHours"),
-    resultKwh: $("resultKwh"), resultPower: $("resultPower"), resultRate: $("resultRate"),
+    resultKwh: $("resultKwh"), resultPeriod: $("resultPeriod"), resultSessionCount: $("resultSessionCount"),
     chargeTab: $("chargeTab"), historyTab: $("historyTab"), chargeView: $("chargeView"),
     historyView: $("historyView"), monthFilter: $("monthFilter"), summaryMonth: $("summaryMonth"),
     monthCost: $("monthCost"), monthKwh: $("monthKwh"), historyList: $("historyList"),
+    computationList: $("computationList"),
     historyMessage: $("historyMessage"), exportButton: $("exportButton"), detailDialog: $("detailDialog"),
-    detailTitle: $("detailTitle"), detailContent: $("detailContent"), closeDialog: $("closeDialog"),
+    detailEyebrow: $("detailEyebrow"), detailTitle: $("detailTitle"), detailContent: $("detailContent"), closeDialog: $("closeDialog"),
     doneButton: $("doneButton"), deleteButton: $("deleteButton")
   };
-  let computedSession = null;
   let selectedRecordId = null;
+  let selectedRecordType = "session";
   let activeStartISO = null;
+  let activeSettings = null;
   let history = loadHistory();
+  let computations = loadComputations();
 
   function readJSON(key, fallback) {
     try {
@@ -56,6 +60,16 @@
       typeof record.startISO === "string" && typeof record.endISO === "string" &&
       Number.isFinite(Date.parse(record.startISO)) && Number.isFinite(Date.parse(record.endISO)) &&
       ["durationMinutes", "powerKw", "ratePerKwh", "kwh", "cost"].every((key) => Number.isFinite(Number(record[key]))));
+  }
+
+  function loadComputations() {
+    const stored = readJSON(COMPUTATIONS_KEY, []);
+    if (!Array.isArray(stored)) return [];
+    return stored.filter((record) => record && typeof record.id === "string" &&
+      typeof record.startISO === "string" && typeof record.endISO === "string" &&
+      Number.isFinite(Date.parse(record.startISO)) && Number.isFinite(Date.parse(record.endISO)) &&
+      Array.isArray(record.sessionIds) && record.sessionIds.every((id) => typeof id === "string") &&
+      ["durationMinutes", "kwh", "cost"].every((key) => Number.isFinite(Number(record[key]))));
   }
 
   function manilaParts(date) {
@@ -92,8 +106,14 @@
     }).format(new Date(iso));
   }
 
-  function formatDate(iso) {
-    return new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, month: "short", day: "numeric" }).format(new Date(iso));
+  function formatDate(iso, year = false) {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: TIME_ZONE, month: "short", day: "numeric", ...(year ? { year: "numeric" } : {})
+    }).format(new Date(iso));
+  }
+
+  function periodLabel(record) {
+    return `${formatDate(record.startISO, true)} – ${formatDate(record.endISO, true)}`;
   }
 
   function formatMoney(value) {
@@ -138,12 +158,19 @@
     return typeof value === "string" && Number.isFinite(Date.parse(value));
   }
 
-  function saveDraft(startISO, endISO) {
-    if (!writeJSON(DRAFT_KEY, { startISO, endISO })) {
+  function saveDraft(startISO, endISO, settings = activeSettings) {
+    if (!writeJSON(DRAFT_KEY, { startISO, endISO, settings })) {
       setMessage("Your session times could not be saved on this device. Check your browser storage permissions.");
       return false;
     }
     return true;
+  }
+
+  function currentSessionSettings() {
+    const powerKw = getPowerKw();
+    const ratePerKwh = Number(ui.rateInput.value);
+    if (!Number.isFinite(powerKw) || powerKw <= 0 || !Number.isFinite(ratePerKwh) || ratePerKwh <= 0) return null;
+    return { powerKw, ratePerKwh };
   }
 
   function renderTimer() {
@@ -161,84 +188,61 @@
     }
   }
 
-  function computeSession() {
-    setMessage("");
-    const powerKw = getPowerKw();
-    const ratePerKwh = Number(ui.rateInput.value);
-    if (!Number.isFinite(powerKw) || powerKw <= 0) {
-      setMessage("Enter a charger power greater than 0.");
-      ui.powerInput.focus();
-      return null;
-    }
-    if (!Number.isFinite(ratePerKwh) || ratePerKwh <= 0) {
-      setMessage("Enter a Meralco rate greater than ₱0.");
-      ui.rateInput.focus();
-      return null;
-    }
-    const startISO = parseManilaInput(ui.startInput.value);
-    const endISO = parseManilaInput(ui.endInput.value);
-    if (!startISO || !endISO) {
-      setMessage("Enter both a valid plug-in time and unplug time.");
-      (!startISO ? ui.startInput : ui.endInput).focus();
-      return null;
-    }
+  function createSessionRecord(startISO, endISO, settings) {
+    if (!settings || !Number.isFinite(settings.powerKw) || settings.powerKw <= 0 ||
+      !Number.isFinite(settings.ratePerKwh) || settings.ratePerKwh <= 0) return null;
     const durationMs = Date.parse(endISO) - Date.parse(startISO);
-    if (durationMs <= 0) {
-      setMessage("Unplug time must be after plug-in time.");
-      ui.endInput.focus();
-      return null;
-    }
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return null;
     const durationHours = durationMs / 3_600_000;
     const durationMinutes = Math.round(durationMs / 60_000);
-    const kwh = powerKw * durationHours;
-    computedSession = {
-      startISO, endISO, durationMinutes, durationHours, powerKw, ratePerKwh,
-      kwh, cost: Math.round((kwh * ratePerKwh + Number.EPSILON) * 100) / 100
-    };
-    renderResult(computedSession);
-    setMessage("");
-    return computedSession;
-  }
-
-  function renderResult(session) {
-    ui.resultCard.hidden = false;
-    ui.resultCost.textContent = formatMoney(session.cost);
-    ui.resultDuration.textContent = durationLabel(session.durationMinutes);
-    ui.resultDecimalHours.textContent = `${session.durationHours.toFixed(2)} decimal hours`;
-    ui.resultKwh.textContent = `${session.kwh.toFixed(3)} kWh`;
-    ui.resultPower.textContent = `${session.powerKw.toFixed(3)} kW`;
-    ui.resultRate.textContent = `${formatMoney(session.ratePerKwh)} / kWh`;
-  }
-
-  function saveSession() {
-    if (!computedSession) return;
-    const record = {
+    const kwh = settings.powerKw * durationHours;
+    return {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-      startISO: computedSession.startISO,
-      endISO: computedSession.endISO,
-      durationMinutes: computedSession.durationMinutes,
-      powerKw: computedSession.powerKw,
-      ratePerKwh: computedSession.ratePerKwh,
-      kwh: computedSession.kwh,
-      cost: computedSession.cost,
+      startISO, endISO, durationMinutes,
+      powerKw: settings.powerKw, ratePerKwh: settings.ratePerKwh, kwh,
+      cost: Math.round((kwh * settings.ratePerKwh + Number.EPSILON) * 100) / 100,
       savedAt: new Date().toISOString()
     };
-    const updatedHistory = [record, ...history];
-    if (!writeJSON(HISTORY_KEY, updatedHistory)) {
-      setMessage("This session could not be saved. Check your browser storage permissions and try again.");
+  }
+
+  function renderComputation(computation) {
+    ui.resultCard.hidden = false;
+    ui.resultCost.textContent = formatMoney(computation.cost);
+    ui.resultDuration.textContent = durationLabel(computation.durationMinutes);
+    ui.resultDecimalHours.textContent = `${(computation.durationMinutes / 60).toFixed(2)} hours`;
+    ui.resultKwh.textContent = `${computation.kwh.toFixed(3)} kWh`;
+    ui.resultPeriod.textContent = periodLabel(computation);
+    ui.resultSessionCount.textContent = String(computation.sessionIds.length);
+  }
+
+  function computeChargeTotal() {
+    setMessage("");
+    const includedIds = new Set(computations.flatMap((record) => record.sessionIds));
+    const pending = history.filter((record) => !includedIds.has(record.id))
+      .sort((a, b) => Date.parse(a.startISO) - Date.parse(b.startISO));
+    if (pending.length === 0) {
+      setMessage("There are no new charging sessions to compute.");
       return;
     }
-    history = updatedHistory;
-    writeJSON(ACTIVE_KEY, null);
-    writeJSON(DRAFT_KEY, null);
-    activeStartISO = null;
-    computedSession = null;
-    ui.startInput.value = "";
-    ui.endInput.value = "";
-    ui.resultCard.hidden = true;
-    renderTimer();
+    const computation = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+      startISO: pending[0].startISO,
+      endISO: pending[pending.length - 1].startISO,
+      durationMinutes: pending.reduce((sum, record) => sum + Number(record.durationMinutes), 0),
+      kwh: pending.reduce((sum, record) => sum + Number(record.kwh), 0),
+      cost: Math.round((pending.reduce((sum, record) => sum + Number(record.cost), 0) + Number.EPSILON) * 100) / 100,
+      sessionIds: pending.map((record) => record.id),
+      savedAt: new Date().toISOString()
+    };
+    const updatedComputations = [computation, ...computations];
+    if (!writeJSON(COMPUTATIONS_KEY, updatedComputations)) {
+      setMessage("The total could not be saved to final history. Check your browser storage permissions and try again.");
+      return;
+    }
+    computations = updatedComputations;
+    renderComputation(computation);
     renderHistory();
-    setMessage("Session saved to history. Ready for your next charge.", "success");
+    setMessage("New charging sessions computed and saved to final history.", "success");
   }
 
   function currentMonthValue(date = new Date()) {
@@ -257,6 +261,15 @@
     return `${p.year}-${String(p.month).padStart(2, "0")}`;
   }
 
+  function computationOverlapsMonth(record, month) {
+    const [year, monthNumber] = month.split("-").map(Number);
+    const startOfMonth = Date.parse(parseManilaInput(`${month}-01T00:00`));
+    const startOfNextMonth = Date.parse(parseManilaInput(
+      `${monthNumber === 12 ? year + 1 : year}-${String(monthNumber === 12 ? 1 : monthNumber + 1).padStart(2, "0")}-01T00:00`
+    ));
+    return Date.parse(record.startISO) < startOfNextMonth && Date.parse(record.endISO) >= startOfMonth;
+  }
+
   function renderHistory() {
     const month = ui.monthFilter.value || currentMonthValue();
     ui.summaryMonth.textContent = monthLabel(month);
@@ -266,24 +279,51 @@
     ui.monthCost.textContent = formatMoney(cost);
     ui.monthKwh.textContent = `${kwh.toFixed(3)} kWh`;
 
+    const filteredComputations = computations
+      .filter((record) => !ui.monthFilter.value || computationOverlapsMonth(record, ui.monthFilter.value))
+      .sort((a, b) => Date.parse(b.savedAt || b.startISO) - Date.parse(a.savedAt || a.startISO));
+    ui.computationList.replaceChildren();
+    if (filteredComputations.length === 0) {
+      renderEmptyState(ui.computationList, "No final computations this month",
+        computations.length ? "Choose another month to see previous totals." : "Computed charging totals will appear here.");
+    }
+    for (const record of filteredComputations) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "history-item";
+      button.setAttribute("aria-label", `Computed total from ${periodLabel(record)}, ${durationLabel(record.durationMinutes)}, ${Number(record.kwh).toFixed(3)} kilowatt-hours, ${formatMoney(record.cost)}`);
+      const content = document.createElement("span");
+      const dates = document.createElement("span");
+      dates.className = "history-dates";
+      dates.textContent = periodLabel(record);
+      const amounts = document.createElement("span");
+      amounts.className = "history-amounts";
+      for (const text of [`${(Number(record.durationMinutes) / 60).toFixed(2)} hours`, `${Number(record.kwh).toFixed(3)} kWh`]) {
+        const item = document.createElement("span");
+        item.textContent = text;
+        amounts.append(item);
+      }
+      const costText = document.createElement("span");
+      costText.className = "amount-cost";
+      costText.textContent = formatMoney(record.cost);
+      amounts.append(costText);
+      content.append(dates, amounts);
+      const arrow = document.createElement("span");
+      arrow.className = "history-arrow";
+      arrow.setAttribute("aria-hidden", "true");
+      arrow.textContent = "›";
+      button.append(content, arrow);
+      button.addEventListener("click", () => openComputationDetails(record));
+      ui.computationList.append(button);
+    }
+
     const filteredRecords = history
       .filter((record) => !ui.monthFilter.value || recordMonth(record) === ui.monthFilter.value)
       .sort((a, b) => Date.parse(b.savedAt || b.startISO) - Date.parse(a.savedAt || a.startISO));
     ui.historyList.replaceChildren();
     if (filteredRecords.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "empty-state";
-      const icon = document.createElement("span");
-      icon.className = "empty-icon";
-      icon.setAttribute("aria-hidden", "true");
-      icon.textContent = "ϟ";
-      const title = document.createElement("strong");
-      title.textContent = history.length ? "No charges this month" : "No charges saved yet";
-      const text = document.createElement("p");
-      text.textContent = history.length ? "Choose another month to see your past sessions." : "Your saved charging sessions will show up here.";
-      empty.append(icon, title, text);
-      ui.historyList.append(empty);
-      return;
+      renderEmptyState(ui.historyList, history.length ? "No charges this month" : "No charges saved yet",
+        history.length ? "Choose another month to see your past sessions." : "Unplugged charging sessions will appear here.");
     }
     for (const record of filteredRecords) {
       const button = document.createElement("button");
@@ -316,6 +356,21 @@
     }
   }
 
+  function renderEmptyState(list, titleText, descriptionText) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    const icon = document.createElement("span");
+    icon.className = "empty-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "ϟ";
+    const title = document.createElement("strong");
+    title.textContent = titleText;
+    const text = document.createElement("p");
+    text.textContent = descriptionText;
+    empty.append(icon, title, text);
+    list.append(empty);
+  }
+
   function addDetailRow(label, value, highlight = false) {
     const row = document.createElement("div");
     row.className = highlight ? "detail-row highlight" : "detail-row";
@@ -328,7 +383,10 @@
   }
 
   function openDetails(record) {
+    selectedRecordType = "session";
     selectedRecordId = record.id;
+    ui.deleteButton.hidden = false;
+    ui.detailEyebrow.textContent = "PRELIMINARY SESSION";
     ui.detailTitle.textContent = `${formatDate(record.startISO)} charge`;
     ui.detailContent.replaceChildren();
     addDetailRow("Total cost", formatMoney(record.cost), true);
@@ -341,8 +399,24 @@
     ui.detailDialog.showModal();
   }
 
+  function openComputationDetails(record) {
+    selectedRecordType = "computation";
+    selectedRecordId = null;
+    ui.deleteButton.hidden = true;
+    ui.detailEyebrow.textContent = "FINAL COMPUTATION";
+    ui.detailTitle.textContent = "Final charge total";
+    ui.detailContent.replaceChildren();
+    addDetailRow("Overall cost", formatMoney(record.cost), true);
+    addDetailRow("Charging dates", periodLabel(record));
+    addDetailRow("Total hours", `${(Number(record.durationMinutes) / 60).toFixed(2)} hours`);
+    addDetailRow("Total energy", `${Number(record.kwh).toFixed(3)} kWh`);
+    addDetailRow("Sessions included", String(record.sessionIds.length));
+    ui.detailDialog.showModal();
+  }
+
   function deleteSelectedRecord() {
-    if (!selectedRecordId || !window.confirm("Delete this saved charging session? This cannot be undone.")) return;
+    if (selectedRecordType !== "session" || !selectedRecordId ||
+      !window.confirm("Delete this saved charging session? This cannot be undone.")) return;
     const updatedHistory = history.filter((record) => record.id !== selectedRecordId);
     if (!writeJSON(HISTORY_KEY, updatedHistory)) {
       ui.historyMessage.textContent = "This session could not be deleted. Check your browser storage permissions.";
@@ -391,6 +465,29 @@
     if (showHistory) renderHistory();
   }
 
+  function migrateUnpluggedDraft(draft) {
+    if (!draft || typeof draft !== "object" || !isValidISO(draft.startISO) || !isValidISO(draft.endISO)) return false;
+    if (history.some((record) => record.startISO === draft.startISO && record.endISO === draft.endISO)) {
+      writeJSON(DRAFT_KEY, null);
+      return true;
+    }
+    const savedSettings = draft.settings;
+    const settings = savedSettings && Number.isFinite(Number(savedSettings.powerKw)) &&
+      Number.isFinite(Number(savedSettings.ratePerKwh))
+      ? { powerKw: Number(savedSettings.powerKw), ratePerKwh: Number(savedSettings.ratePerKwh) }
+      : currentSessionSettings();
+    const record = createSessionRecord(draft.startISO, draft.endISO, settings);
+    if (!record) return false;
+    const updatedHistory = [record, ...history];
+    if (!writeJSON(HISTORY_KEY, updatedHistory)) {
+      setMessage("A previous unplugged session could not be moved into history. Check your browser storage permissions.");
+      return false;
+    }
+    history = updatedHistory;
+    writeJSON(DRAFT_KEY, null);
+    return true;
+  }
+
   function initialize() {
     const settings = settingsFromStorage();
     ui.powerInput.value = settings.powerValue ?? "";
@@ -398,73 +495,111 @@
     ui.rateInput.value = settings.rate ?? "";
     ui.monthFilter.value = currentMonthValue();
     const savedDraft = readJSON(DRAFT_KEY, null);
-    if (savedDraft && typeof savedDraft === "object" && !Array.isArray(savedDraft)) {
+    const migratedDraft = migrateUnpluggedDraft(savedDraft);
+    if (!migratedDraft && savedDraft && typeof savedDraft === "object" && !Array.isArray(savedDraft)) {
       if (isValidISO(savedDraft.startISO)) ui.startInput.value = inputValueForDate(new Date(savedDraft.startISO));
       if (isValidISO(savedDraft.endISO)) ui.endInput.value = inputValueForDate(new Date(savedDraft.endISO));
     }
     const savedActive = readJSON(ACTIVE_KEY, null);
-    if (!ui.endInput.value && isValidISO(savedActive)) {
-      ui.startInput.value = inputValueForDate(new Date(savedActive));
+    const storedActiveStart = typeof savedActive === "string" ? savedActive : savedActive && savedActive.startISO;
+    if (!ui.endInput.value && isValidISO(storedActiveStart)) {
+      ui.startInput.value = inputValueForDate(new Date(storedActiveStart));
+      activeSettings = savedActive && typeof savedActive === "object" ? savedActive.settings : null;
     }
-    const restoredStart = ui.startInput.value ? parseManilaInput(ui.startInput.value) : null;
+    const restoredStart = storedActiveStart && isValidISO(storedActiveStart)
+      ? storedActiveStart
+      : ui.startInput.value ? parseManilaInput(ui.startInput.value) : null;
     activeStartISO = ui.endInput.value ? null : restoredStart;
+    if (activeStartISO && !activeSettings) activeSettings = currentSessionSettings();
     renderTimer();
     renderHistory();
   }
 
-  function invalidateComputedSession() {
-    computedSession = null;
-    ui.resultCard.hidden = true;
-  }
-  ui.powerInput.addEventListener("input", () => { saveSettings(); invalidateComputedSession(); });
-  ui.powerUnit.addEventListener("change", () => { saveSettings(); invalidateComputedSession(); });
-  ui.rateInput.addEventListener("input", () => { saveSettings(); invalidateComputedSession(); });
+  ui.powerInput.addEventListener("input", saveSettings);
+  ui.powerUnit.addEventListener("change", saveSettings);
+  ui.rateInput.addEventListener("input", saveSettings);
   ui.startInput.addEventListener("input", () => {
-    computedSession = null;
     ui.resultCard.hidden = true;
     const parsed = ui.startInput.value ? parseManilaInput(ui.startInput.value) : null;
     const end = ui.endInput.value ? parseManilaInput(ui.endInput.value) : null;
     activeStartISO = parsed && !end ? parsed : null;
-    writeJSON(ACTIVE_KEY, activeStartISO);
-    saveDraft(parsed, end);
+    if (!activeSettings) activeSettings = currentSessionSettings();
+    writeJSON(ACTIVE_KEY, activeStartISO ? { startISO: activeStartISO, settings: activeSettings } : null);
+    saveDraft(parsed, end, activeSettings);
     renderTimer();
   });
   ui.endInput.addEventListener("input", () => {
-    computedSession = null;
     ui.resultCard.hidden = true;
     const start = ui.startInput.value ? parseManilaInput(ui.startInput.value) : null;
     const end = ui.endInput.value ? parseManilaInput(ui.endInput.value) : null;
     activeStartISO = start && !end ? start : null;
-    writeJSON(ACTIVE_KEY, activeStartISO);
-    saveDraft(start, end);
+    writeJSON(ACTIVE_KEY, activeStartISO ? { startISO: activeStartISO, settings: activeSettings } : null);
+    saveDraft(start, end, activeSettings);
     renderTimer();
   });
   ui.plugButton.addEventListener("click", () => {
+    const settings = currentSessionSettings();
+    if (!settings) {
+      setMessage("Enter charger power and a Meralco rate greater than 0 before plugging in.");
+      (!Number.isFinite(getPowerKw()) || getPowerKw() <= 0 ? ui.powerInput : ui.rateInput).focus();
+      return;
+    }
     activeStartISO = new Date().toISOString();
+    activeSettings = settings;
     ui.startInput.value = inputValueForDate(new Date(activeStartISO));
     ui.endInput.value = "";
-    computedSession = null;
     ui.resultCard.hidden = true;
-    const draftSaved = saveDraft(activeStartISO, null);
-    if (writeJSON(ACTIVE_KEY, activeStartISO) && draftSaved) setMessage("Charging timer started.", "success");
+    const draftSaved = saveDraft(activeStartISO, null, activeSettings);
+    if (writeJSON(ACTIVE_KEY, { startISO: activeStartISO, settings: activeSettings }) && draftSaved) setMessage("Charging timer started.", "success");
     else setMessage("The timer started, but could not be saved. Check your browser storage permissions.");
     renderTimer();
   });
   ui.unplugButton.addEventListener("click", () => {
     if (!activeStartISO) return;
-    ui.endInput.value = inputValueForDate(new Date());
-    const start = activeStartISO;
-    const end = parseManilaInput(ui.endInput.value);
+    const endISO = new Date().toISOString();
+    ui.endInput.value = inputValueForDate(new Date(endISO));
+    if (history.some((savedRecord) => savedRecord.startISO === activeStartISO)) {
+      writeJSON(ACTIVE_KEY, null);
+      writeJSON(DRAFT_KEY, null);
+      activeStartISO = null;
+      activeSettings = null;
+      ui.startInput.value = "";
+      ui.endInput.value = "";
+      setMessage("This charging session was already saved in preliminary history.", "success");
+      renderTimer();
+      return;
+    }
+    const record = createSessionRecord(activeStartISO, endISO, activeSettings || currentSessionSettings());
+    if (!record) {
+      setMessage("The unplug time was recorded, but charger power or rate is invalid. Correct the settings, then reload to retry saving the session.");
+      saveDraft(activeStartISO, endISO, activeSettings);
+      writeJSON(ACTIVE_KEY, null);
+      activeStartISO = null;
+      renderTimer();
+      return;
+    }
+    const updatedHistory = [record, ...history];
+    if (!writeJSON(HISTORY_KEY, updatedHistory)) {
+      saveDraft(activeStartISO, endISO, activeSettings);
+      writeJSON(ACTIVE_KEY, null);
+      activeStartISO = null;
+      setMessage("The session could not be saved now. Its unplugged draft was kept; reload the app to retry.");
+      renderTimer();
+      return;
+    }
+    history = updatedHistory;
     writeJSON(ACTIVE_KEY, null);
+    writeJSON(DRAFT_KEY, null);
     activeStartISO = null;
-    saveDraft(start, end);
-    computedSession = null;
+    activeSettings = null;
+    ui.startInput.value = "";
+    ui.endInput.value = "";
     ui.resultCard.hidden = true;
-    setMessage("Unplug time recorded. Compute your charging cost when you're ready.", "success");
+    setMessage("Session saved to preliminary history. You can compute its total later.", "success");
     renderTimer();
+    renderHistory();
   });
-  ui.computeButton.addEventListener("click", computeSession);
-  ui.saveButton.addEventListener("click", saveSession);
+  ui.computeButton.addEventListener("click", computeChargeTotal);
   ui.chargeTab.addEventListener("click", () => switchTab("charge"));
   ui.historyTab.addEventListener("click", () => switchTab("history"));
   ui.monthFilter.addEventListener("change", renderHistory);

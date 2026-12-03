@@ -83,22 +83,21 @@
 
       <p id="appMessage" class="message" role="status" aria-live="polite"></p>
       <div class="button-row compute-actions">
-        <button id="computeButton" class="button button-primary button-wide" type="button">Compute charge cost <span aria-hidden="true">→</span></button>
+        <button id="computeButton" class="button button-primary button-wide" type="button">Compute charge total cost <span aria-hidden="true">→</span></button>
       </div>
 
       <section id="resultCard" class="panel result-panel" aria-labelledby="resultHeading" hidden>
         <div class="result-heading">
-          <div><p class="eyebrow">SESSION ESTIMATE</p><h2 id="resultHeading">Your charge</h2></div>
+          <div><p class="eyebrow">FINAL COMPUTATION</p><h2 id="resultHeading">Charge total</h2></div>
           <span class="result-bolt" aria-hidden="true">⚡</span>
         </div>
-        <div class="cost-display"><span>Estimated cost</span><strong id="resultCost">₱0.00</strong></div>
+        <div class="cost-display"><span>Overall cost</span><strong id="resultCost">₱0.00</strong></div>
         <div class="result-stats">
-          <div><span>Duration</span><strong id="resultDuration"></strong><small id="resultDecimalHours"></small></div>
-          <div><span>Energy used</span><strong id="resultKwh"></strong></div>
-          <div><span>Charger power</span><strong id="resultPower"></strong></div>
-          <div><span>Rate</span><strong id="resultRate"></strong></div>
+          <div><span>Total hours</span><strong id="resultDuration"></strong><small id="resultDecimalHours"></small></div>
+          <div><span>Total energy</span><strong id="resultKwh"></strong></div>
+          <div><span>Charging dates</span><strong id="resultPeriod"></strong></div>
+          <div><span>Sessions included</span><strong id="resultSessionCount"></strong></div>
         </div>
-        <button id="saveButton" class="button button-primary button-wide" type="button">Save to history</button>
       </section>
     </section>
 
@@ -119,11 +118,18 @@
         </div>
       </section>
       <div class="history-toolbar">
-        <h2>Saved sessions</h2>
+        <h2>Charging history</h2>
         <button id="exportButton" class="button button-outline" type="button"><span aria-hidden="true">↓</span> Export CSV</button>
       </div>
       <p id="historyMessage" class="message" role="status" aria-live="polite"></p>
-      <div id="historyList" class="history-list"></div>
+      <section class="history-section" aria-labelledby="computationHeading">
+        <h2 id="computationHeading">Final cost computations</h2>
+        <div id="computationList" class="history-list"></div>
+      </section>
+      <section class="history-section" aria-labelledby="sessionHistoryHeading">
+        <h2 id="sessionHistoryHeading">Preliminary session history</h2>
+        <div id="historyList" class="history-list"></div>
+      </section>
     </section>
   </main>
 
@@ -138,7 +144,7 @@
 
   <dialog id="detailDialog" class="detail-dialog" aria-labelledby="detailTitle">
     <div class="dialog-header">
-      <div><p class="eyebrow">SAVED SESSION</p><h2 id="detailTitle">Charge details</h2></div>
+      <div><p id="detailEyebrow" class="eyebrow">SAVED SESSION</p><h2 id="detailTitle">Charge details</h2></div>
       <button id="closeDialog" class="icon-button" type="button" aria-label="Close details">×</button>
     </div>
     <div id="detailContent" class="detail-content"></div>

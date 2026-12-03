@@ -1,6 +1,8 @@
 # E-Bike Charge Tracker
 
-A mobile-friendly, offline-capable tracker for the electricity cost of charging your e-bike. Settings, an in-progress charge, and saved sessions are stored in this browser's local storage.
+A mobile-friendly, offline-capable tracker for the electricity cost of charging your e-bike. Settings, an in-progress charge, preliminary session history, and final cost computations are stored in this browser's local storage.
+
+Plug in to start a timed session and unplug to save it to preliminary history with its duration, estimated energy, and cost. **Compute charge cost** totals sessions that have not already been included in a final computation and saves that date range and its totals to final history.
 
 ## Run locally
 
