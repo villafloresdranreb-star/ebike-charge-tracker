@@ -88,6 +88,8 @@ h2 { margin: 3px 0 0; font: 700 16px/1.3 "Manrope", sans-serif; letter-spacing: 
 .field > input:focus { border-color: var(--green); }
 .button-row { display: flex; gap: 10px; }
 .timing-actions { margin-top: 14px; }
+.manual-actions { margin-top: 14px; }
+.manual-actions p { margin: 0 0 8px; color: var(--muted); font-size: 11px; line-height: 1.45; }
 .button {
   min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   padding: 0 15px; border: 1px solid transparent; border-radius: 12px; font-size: 12px; font-weight: 700;

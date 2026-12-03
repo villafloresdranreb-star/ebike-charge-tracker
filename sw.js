@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "ebike-charge-tracker-v2";
+const CACHE_NAME = "ebike-charge-tracker-v3";
 const APP_FILES = ["./", "./index.html", "./style.css", "./app.js", "./manifest.json", "./icon.svg", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", (event) => {

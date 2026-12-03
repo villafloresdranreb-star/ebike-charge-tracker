@@ -13,7 +13,7 @@
   const ui = {
     powerInput: $("powerInput"), powerUnit: $("powerUnit"), rateInput: $("rateInput"),
     startInput: $("startInput"), endInput: $("endInput"), plugButton: $("plugButton"),
-    unplugButton: $("unplugButton"), computeButton: $("computeButton"),
+    unplugButton: $("unplugButton"), manualSaveButton: $("manualSaveButton"), computeButton: $("computeButton"),
     appMessage: $("appMessage"), resultCard: $("resultCard"), chargingBadge: $("chargingBadge"),
     timerCard: $("timerCard"), liveTimer: $("liveTimer"), resultCost: $("resultCost"),
     resultDuration: $("resultDuration"), resultDecimalHours: $("resultDecimalHours"),
@@ -203,6 +203,57 @@
       cost: Math.round((kwh * settings.ratePerKwh + Number.EPSILON) * 100) / 100,
       savedAt: new Date().toISOString()
     };
+  }
+
+  function saveManualSession() {
+    setMessage("");
+    if (activeStartISO && !ui.endInput.value) {
+      setMessage("Finish the active charging session before adding a past session.");
+      return;
+    }
+    const startISO = parseManilaInput(ui.startInput.value);
+    const endISO = parseManilaInput(ui.endInput.value);
+    if (!startISO || !endISO) {
+      setMessage("Enter both a valid plug-in time and unplug time for the past session.");
+      (!startISO ? ui.startInput : ui.endInput).focus();
+      return;
+    }
+    const settings = currentSessionSettings();
+    if (!settings) {
+      setMessage("Enter a charger power and Meralco rate greater than 0 first.");
+      (!Number.isFinite(getPowerKw()) || getPowerKw() <= 0 ? ui.powerInput : ui.rateInput).focus();
+      return;
+    }
+    if (Date.parse(endISO) <= Date.parse(startISO)) {
+      setMessage("Unplug time must be after plug-in time.");
+      ui.endInput.focus();
+      return;
+    }
+    const startMinute = Math.floor(Date.parse(startISO) / 60_000);
+    const endMinute = Math.floor(Date.parse(endISO) / 60_000);
+    if (history.some((record) =>
+      Math.floor(Date.parse(record.startISO) / 60_000) === startMinute &&
+      Math.floor(Date.parse(record.endISO) / 60_000) === endMinute)) {
+      setMessage("A session with those plug-in and unplug times is already in preliminary history.");
+      return;
+    }
+    const record = createSessionRecord(startISO, endISO, settings);
+    const updatedHistory = [record, ...history];
+    if (!writeJSON(HISTORY_KEY, updatedHistory)) {
+      setMessage("The past session could not be saved. Check your browser storage permissions and try again.");
+      return;
+    }
+    history = updatedHistory;
+    writeJSON(ACTIVE_KEY, null);
+    writeJSON(DRAFT_KEY, null);
+    activeStartISO = null;
+    activeSettings = null;
+    ui.startInput.value = "";
+    ui.endInput.value = "";
+    ui.resultCard.hidden = true;
+    renderTimer();
+    renderHistory();
+    setMessage("Past session saved to preliminary history.", "success");
   }
 
   function renderComputation(computation) {
@@ -599,6 +650,7 @@
     renderTimer();
     renderHistory();
   });
+  ui.manualSaveButton.addEventListener("click", saveManualSession);
   ui.computeButton.addEventListener("click", computeChargeTotal);
   ui.chargeTab.addEventListener("click", () => switchTab("charge"));
   ui.historyTab.addEventListener("click", () => switchTab("history"));
